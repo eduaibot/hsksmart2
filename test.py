@@ -17,7 +17,7 @@ if not os.path.exists(DATA_DIR): os.makedirs(DATA_DIR)
 # --- 15 THEMES MODERN TECH ---
 THEMES = {
     "Ocean Blue (G)": {"bg": "#f0f9ff", "main": "#0ea5e9", "text": "#0c4a6e", "border": "#bae6fd", "grad": "linear-gradient(135deg, #e0f2fe 0%, #7dd3fc 100%)", "neon": "0 0 10px #0ea5e9"},
-    "Sakura Pink (G)": {"bg": "#fff0f6", "main": "#ec4899", "text": "#831843", "border": "#fbcfe8", "grad": "linear-gradient(135deg, #fce7f3 0%, #f9a8d4 100%)", "neon": "0 0 10px #ec4899"},
+    "Sakura Pink (G)": {"bg": "#fff0f6", "main": "#f55eb1ff", "text": "#831843", "border": "#fbcfe8", "grad": "linear-gradient(135deg, #fce7f3 0%, #f9a8d4 100%)", "neon": "0 0 10px #ec4899"},
     "Cyberpunk (G)": {"bg": "#0f172a", "main": "#fde047", "text": "#e2e8f0", "border": "#334155", "grad": "linear-gradient(135deg, #1e293b 0%, #0f172a 100%)", "neon": "0 0 15px #fde047"},
     "Neon Matrix (G)": {"bg": "#020617", "main": "#22c55e", "text": "#f8fafc", "border": "#064e3b", "grad": "linear-gradient(135deg, #065f46 0%, #022c22 100%)", "neon": "0 0 15px #22c55e"},
     "Sunset Glow (G)": {"bg": "#fff7ed", "main": "#f97316", "text": "#7c2d12", "border": "#fed7aa", "grad": "linear-gradient(135deg, #ffedd5 0%, #fdba74 100%)", "neon": "0 0 10px #f97316"},
@@ -160,7 +160,30 @@ def save_resume_state():
 
 # --- CSS TECH UI ---
 t = THEMES[st.session_state.theme_name]
-st.set_page_config(page_title="HSK Smart Drill", layout="centered")
+st.set_page_config(
+    page_title="HSK Smart 2.0", 
+    page_icon="logo.png",
+    layout="wide"
+)
+
+st.markdown("""
+    <style>
+        /* Ẩn thanh header phía trên (Taskbar) */
+        header {visibility: hidden;}
+        
+        /* Ẩn thanh menu (3 gạch) và logo Streamlit ở góc trên phải */
+        #MainMenu {visibility: hidden;}
+        
+        /* Ẩn footer "Made with Streamlit" */
+        footer {visibility: hidden;}
+        
+        /* Điều chỉnh khoảng cách nội dung đẩy lên sát trên cùng */
+        .block-container {
+            padding-top: 1rem;
+            padding-bottom: 0rem;
+        }
+    </style>
+""", unsafe_allow_html=True)
 
 st.markdown(f"""
     <style>
@@ -183,7 +206,7 @@ st.markdown(f"""
         border-radius: 8px !important; border: none; font-weight: bold; transition: 0.3s;
     }}
     .stButton > button:hover {{ box-shadow: {t['neon']}; opacity: 0.9; }}
-    .stTextInput input {{ text-align: center; border-radius: 10px !important; }}
+    .stTextInput input {{ text-align: center; border-radius: 10px !important; font-size: 20px;}}
     
     /* Responsive Table */
     .dataframe {{ width: 100% !important; }}
@@ -237,37 +260,99 @@ def auto_focus():
     """, height=0)
 
 # --- UI QUẢN LÝ ---
+import random
+from datetime import datetime
+import pandas as pd
+import streamlit as st
+
 if st.session_state.mode == "manage":
-    # --- 0. MIGRATION LOGIC (CONVERT DỮ LIỆU CŨ) ---
-    def migrate_old_data():
+    
+    # --- 0. MIGRATION & ĐỒNG BỘ HÓA (FIX TRIỆT ĐỂ BẰNG HÁN TỰ) ---
+    def migrate_to_hz_order():
         updated = False
         for name, info in st.session_state.notebooks.items():
-            # Nếu có 'fixed_word_order' (kiểu cũ) mà chưa có 'fixed_order_indices' (kiểu mới)
-            if 'fixed_word_order' in info and info['fixed_word_order']:
-                old_list = info['fixed_word_order']
-                current_words = info['words']
-                new_indices = []
-                
-                # Tìm index của từng từ cũ trong danh sách gốc mới
-                for old_w in old_list:
-                    for idx, cur_w in enumerate(current_words):
-                        if old_w.get('hz') == cur_w.get('hz'): # Khớp dựa trên Hán tự
-                            new_indices.append(idx)
-                            break
-                
-                # Cập nhật vào DB
-                st.session_state.notebooks[name]['fixed_order_indices'] = new_indices
-                # Xóa dấu vết dữ liệu cũ
-                del st.session_state.notebooks[name]['fixed_word_order']
+            current_words = info.get('words', [])
+            
+            # Dọn dẹp dữ liệu rác từ các phiên bản cũ
+            if 'fixed_word_order' in info:
+                info['fixed_hz_order'] = [w.get('hz') for w in info['fixed_word_order'] if w.get('hz')]
+                del info['fixed_word_order']
                 updated = True
-        
+                
+            if 'fixed_order_indices' in info:
+                hz_order = []
+                for idx in info['fixed_order_indices']:
+                    if idx < len(current_words):
+                        hz_order.append(current_words[idx].get('hz'))
+                info['fixed_hz_order'] = hz_order
+                del info['fixed_order_indices']
+                updated = True
+                
         if updated:
             save_json(DB_FILE, st.session_state.notebooks)
-            st.toast("✅ Đã convert dữ liệu cũ sang hệ thống Index mới!")
 
-    # Chạy migration ngay khi vào trang quản lý
-    migrate_old_data()
+    def sync_and_get_ordered_words(nb_name, current_words):
+        """
+        Hàm cốt lõi: Khóa trật tự bằng Hán tự.
+        - Lần đầu: Lấy 60 từ đầu -> shuffle, phần còn lại -> shuffle. Lưu mảng Hán tự.
+        - Các lần sau: Lấy đúng trật tự đã lưu. Từ nào mới thêm sẽ bị ném xuống cuối.
+        """
+        if 'fixed_hz_order' not in st.session_state.notebooks[nb_name]:
+            st.session_state.notebooks[nb_name]['fixed_hz_order'] = []
+            
+        saved_hzs = st.session_state.notebooks[nb_name]['fixed_hz_order']
+        current_dict = {w['hz']: w for w in current_words}
+        need_save = False
+        
+        # 1. Khởi tạo lần đầu
+        if not saved_hzs and current_words:
+            sorted_words = sorted(current_words, key=lambda x: x.get('py', ''))
+            part1 = [w['hz'] for w in sorted_words[:60]]
+            part2 = [w['hz'] for w in sorted_words[60:]]
+            random.shuffle(part1)
+            random.shuffle(part2)
+            
+            saved_hzs = part1 + part2
+            st.session_state.notebooks[nb_name]['fixed_hz_order'] = saved_hzs
+            need_save = True
+
+        # 2. Quét xem có từ nào mới được thêm vào không
+        saved_set = set(saved_hzs)
+        new_hzs = [w['hz'] for w in current_words if w['hz'] not in saved_set]
+        if new_hzs:
+            random.shuffle(new_hzs) # Xáo trộn đám từ mới
+            saved_hzs.extend(new_hzs) # Nối vào đuôi, không làm hỏng Set cũ
+            st.session_state.notebooks[nb_name]['fixed_hz_order'] = saved_hzs
+            need_save = True
+            
+        if need_save:
+            save_json(DB_FILE, st.session_state.notebooks)
+            
+        # 3. Trả về mảng words hoàn chỉnh theo đúng trật tự Hán tự đã khóa
+        ordered_words = []
+        for hz in saved_hzs:
+            if hz in current_dict: # Rất an toàn: Nếu bạn lỡ xóa từ trong list gốc, nó sẽ tự bỏ qua
+                ordered_words.append(current_dict[hz])
+                
+        return ordered_words
+
+    # --- 1. HÀM TẠO QUIZ ---
+    def get_smart_quiz(ordered_words, start_idx=0, end_idx=None):
+        if end_idx is None: end_idx = len(ordered_words)
+        selected_words = ordered_words[start_idx:end_idx]
+        
+        quiz_pool = []
+        for w in selected_words:
+            quiz_pool.append({'q': w['hz'].capitalize(), 'a': w['vn'], 'f': w, 'type': 'hz_vn'})
+            quiz_pool.append({'q': w['vn'].capitalize(), 'a': w['hz'], 'f': w, 'type': 'vn_hz'})
+        
+        random.shuffle(quiz_pool) # Chỉ xáo trộn câu hỏi bên trong Set lúc làm bài
+        return quiz_pool
+
+    # Chạy dọn rác ngay khi vào trang
+    migrate_to_hz_order()
     
+    # --- UI HEADER ---
     col1, col2 = st.columns([4, 1])
     col1.title(f"🚀 Làm tí HSK [{user}]")
     if col2.button("Đăng xuất"):
@@ -276,50 +361,11 @@ if st.session_state.mode == "manage":
         for key in list(st.session_state.keys()): del st.session_state[key]
         st.rerun()
 
-    # --- 1. LOGIC TẠO ORDER (CHỈ LƯU INDEX) ---
-    def get_or_create_fixed_order(nb_name, word_list):
-        nb_info = st.session_state.notebooks[nb_name]
-        num_words = len(word_list)
-        
-        # Nếu chưa có order hoặc số lượng từ thay đổi (thêm từ mới)
-        if not nb_info.get('fixed_order_indices') or len(nb_info['fixed_order_indices']) != num_words:
-            indices = list(range(num_words))
-            part1 = indices[:60]
-            part2 = indices[60:]
-            random.shuffle(part1)
-            random.shuffle(part2)
-            
-            new_order = part1 + part2
-            st.session_state.notebooks[nb_name]['fixed_order_indices'] = new_order
-            save_json(DB_FILE, st.session_state.notebooks)
-        
-        return st.session_state.notebooks[nb_name]['fixed_order_indices']
-
-    # --- 2. LOGIC TẠO QUIZ (BỐC TỪ THEO INDEX + TRỘN CÂU HỎI) ---
-    def get_smart_quiz(nb_name, word_list, start_idx=0, end_idx=None):
-        order_indices = get_or_create_fixed_order(nb_name, word_list)
-        
-        if end_idx is None: end_idx = len(order_indices)
-        
-        # Lấy các chỉ số trong đoạn cần học
-        target_indices = order_indices[start_idx:end_idx]
-        
-        quiz_pool = []
-        for i in target_indices:
-            # Bốc từ trực tiếp từ word_list gốc bằng index i
-            # Nếu bạn sửa từ trong word_list, biến w này sẽ mang nội dung mới nhất
-            w = word_list[i] 
-            quiz_pool.append({'q': w['hz'].capitalize(), 'a': w['vn'], 'f': w, 'type': 'hz_vn'})
-            quiz_pool.append({'q': w['vn'].capitalize(), 'a': w['hz'], 'f': w, 'type': 'vn_hz'})
-        
-        random.shuffle(quiz_pool)
-        return quiz_pool
-
-    # --- CÀI ĐẶT ---
-    with st.expander("🎨 Giao diện & Thống kê"):
+    # --- CÀI ĐẶT & LỊCH SỬ ---
+    with st.expander("🎨 Cài đặt & Lịch sử"):
         c_th, c_his = st.columns(2)
         with c_th:
-            theme_choice = st.selectbox("Chủ đề:", list(THEMES.keys()), index=list(THEMES.keys()).index(st.session_state.theme_name))
+            theme_choice = st.selectbox("Giao diện:", list(THEMES.keys()), index=list(THEMES.keys()).index(st.session_state.theme_name))
             if theme_choice != st.session_state.theme_name:
                 st.session_state.theme_name = theme_choice
                 st.session_state.users[user]["theme"] = theme_choice
@@ -327,22 +373,23 @@ if st.session_state.mode == "manage":
                 st.rerun()
         with c_his:
             total_learned = len([k for k, v in st.session_state.progress["words"].items() if v != 0])
-            st.metric("Số từ đã học", total_learned)
+            st.metric("Số từ đã tiếp xúc", total_learned)
 
     # --- ADMIN: TẠO SỔ TAY ---
     if is_admin:
-        with st.expander("🛠️ Quản lý Admin"):
+        with st.expander("🛠️ Tạo Sổ Tay (Admin Only)"):
             n_name = st.text_input("Tên sổ tay:")
-            n_data = st.text_area("Dữ liệu thô:", height=100)
-            if st.button("Lưu mới"):
+            n_data = st.text_area("Dữ liệu (Hán - Py - Nghĩa...):", height=100)
+            if st.button("Lưu Sổ Tay"):
                 if n_name and n_data:
                     st.session_state.notebooks[n_name] = {
                         'words': parse_data(n_data), 
                         'updated_at': datetime.now().isoformat(), 
                         'last_accessed': datetime.now().isoformat(),
-                        'fixed_order_indices': [] # Reset order
+                        'fixed_hz_order': [] # Mảng rỗng, sẽ tự sinh khi load
                     }
                     save_json(DB_FILE, st.session_state.notebooks)
+                    st.success("Đã tạo sổ tay!")
                     st.rerun()
 
     # --- DANH SÁCH SỔ TAY ---
@@ -350,75 +397,148 @@ if st.session_state.mode == "manage":
         sorted_nbs = sorted(st.session_state.notebooks.items(), key=lambda x: str(x[1].get('last_accessed', '')), reverse=True)
         
         for idx, (name, info) in enumerate(sorted_nbs, 1):
-            words = info['words']
+            raw_words = info['words']
+            # BƯỚC QUAN TRỌNG: Đồng bộ và lấy mảng từ vựng đã được khóa chặt trật tự
+            ordered_words = sync_and_get_ordered_words(name, raw_words)
+            
+            sticker = ["📚", "🔥", "⚡", "🌟", "🧠"][idx % 5]
+            
             with st.container():
-                st.markdown(f"### 📚 {name} <small>({len(words)} từ)</small>", unsafe_allow_html=True)
+                st.markdown(f"### {sticker} {name} <span style='font-size:0.5em; color:gray'>({len(ordered_words)} từ)</span>", unsafe_allow_html=True)
                 c1, c2, c3, c4 = st.columns([1.5, 1.5, 1, 1])
                 
-                if c1.button("📖 Học 60 từ", key=f"std_{name}", use_container_width=True):
+                # --- NÚT HỌC NGAY (Top 60) ---
+                if c1.button("📖 Học ngay", key=f"std_{name}", use_container_width=True):
                     st.session_state.notebooks[name]['last_accessed'] = datetime.now().isoformat()
-                    quiz = get_smart_quiz(name, words, 0, 60)
+                    quiz = get_smart_quiz(ordered_words, 0, 60)
                     st.session_state.update({"qs": quiz, "curr_nb": f"{name} (Top 60)", "mode": "study", "idx": 0, "answered": False})
                     save_resume_state()
                     st.rerun()
                 
+                # --- NÚT XEM DANH SÁCH (Sắp xếp A-Z Pinyin) ---
                 if c2.button("📑 Danh sách", key=f"vw_{name}", use_container_width=True):
                     st.session_state.view_nb = name if st.session_state.get('view_nb') != name else None
                     st.rerun()
 
+                import unicodedata
+
+                def remove_accents(input_str):
+                    """Chuyển 'ā' thành 'a', 'ò' thành 'o' để sắp xếp chuẩn A-Z"""
+                    if not isinstance(input_str, str):
+                        return ""
+                    # Chuẩn hóa Unicode về dạng NFD (tách chữ và dấu)
+                    nfkd_form = unicodedata.normalize('NFKD', input_str)
+                    # Chỉ giữ lại các ký tự không phải là dấu (non-spacing mark)
+                    return "".join([c for c in nfkd_form if not unicodedata.combining(c)])
+
+                if st.session_state.get('view_nb') == name:
+                    with st.container():
+                        st.markdown(f"#### 📖 Tra cứu từ vựng: {name}")
+                        df_view = pd.DataFrame(raw_words)
+                        
+                        if not df_view.empty:
+                            # TẠO CỘT TẠM ĐỂ SORT: Loại bỏ dấu và chuyển về chữ thường
+                            df_view['sort_key'] = df_view['py'].apply(lambda x: remove_accents(x).lower())
+                            
+                            # Sắp xếp theo cột tạm đó
+                            df_view = df_view.sort_values(by='sort_key').reset_index(drop=True)
+                            df_view.index += 1
+                            
+                            st.caption("📍 Danh sách đã được sắp xếp chuẩn A-Z (không bị đẩy chữ có dấu xuống cuối).")
+                            
+                            # Hiển thị bảng (loại bỏ cột sort_key khi show)
+                            st.dataframe(
+                                df_view[['hz', 'py', 'vn']], 
+                                column_config={
+                                    "hz": "Hán tự",
+                                    "py": "Pinyin",
+                                    "vn": "Nghĩa Việt"
+                                },
+                                use_container_width=True, height=400
+                            )
+                        else:
+                            st.info("Trống.")
+
+                    if st.button("✖️ Đóng", key=f"close_view_{name}"):
+                        st.session_state.view_nb = None
+                        st.rerun()
+            
+                # --- QUẢN LÝ ADMIN: SỬA VÀ XÓA ---
                 if is_admin:
                     if c3.button("🤕 Sửa", key=f"ed_{name}", use_container_width=True):
                         st.session_state.editing_nb = name if st.session_state.get("editing_nb") != name else None
                         st.rerun()
-                    if c4.button("😵 Xóa", key=f"dl_{name}", use_container_width=True):
-                        del st.session_state.notebooks[name]
-                        save_json(DB_FILE, st.session_state.notebooks)
-                        st.rerun()
+                    
+                    conf_k = f"conf_del_{name}"
+                    if not st.session_state.get(conf_k):
+                        if c4.button("😵 Xóa", key=f"dl_{name}", use_container_width=True):
+                            st.session_state[conf_k] = True
+                            st.rerun()
+                    else:
+                        cy, cn = c4.columns(2)
+                        if cy.button("✅", key=f"y_{name}"):
+                            del st.session_state.notebooks[name]
+                            save_json(DB_FILE, st.session_state.notebooks)
+                            st.rerun()
+                        if cn.button("❌", key=f"n_{name}"):
+                            st.session_state[conf_k] = False
+                            st.rerun()
 
-                # --- TRA CỨU A-Z (THEO YÊU CẦU) ---
-                if st.session_state.get('view_nb') == name:
-                    st.write("---")
-                    df_view = pd.DataFrame(words)
-                    # Sắp xếp A-Z theo Pinyin để dễ tra cứu
-                    df_view = df_view.sort_values(by='py').reset_index(drop=True)
-                    df_view.index += 1
-                    st.caption("📍 Danh sách sắp xếp A-Z theo Pinyin để tra cứu nội dung gốc.")
-                    st.dataframe(df_view[['hz', 'py', 'vn']], use_container_width=True, height=300)
-                    if st.button("✖️ Đóng", key=f"close_{name}"):
-                        st.session_state.view_nb = None
-                        st.rerun()
-
-                # --- FORM SỬA (Sửa từ thoải mái, Index vẫn giữ nguyên) ---
+                # --- FORM SỬA SỔ TAY ---
                 if st.session_state.get("editing_nb") == name:
                     with st.form(key=f"f_edit_{name}"):
-                        new_d = st.text_area("Sửa dữ liệu (Giữ nguyên số dòng để bảo toàn thứ tự):", 
-                                           value=format_to_text_6_cols(words), height=200)
-                        if st.form_submit_button("Cập nhật ✅"):
-                            st.session_state.notebooks[name]['words'] = parse_data(new_d)
-                            # Lưu ý: Không reset fixed_order_indices ở đây trừ khi số lượng từ thay đổi lớn
+                        new_n = st.text_input("Tên mới:", value=name)
+                        new_d = st.text_area("Dữ liệu:", value=format_to_text_6_cols(raw_words), height=250)
+                        if st.form_submit_button("Lưu ✅"):
+                            if new_n != name: 
+                                st.session_state.notebooks.pop(name)
+                            st.session_state.notebooks[new_n] = {
+                                'words': parse_data(new_d), 
+                                'updated_at': datetime.now().isoformat(),
+                                'last_accessed': datetime.now().isoformat(),
+                                # ĐẶC BIỆT: Bê nguyên trật tự cũ sang, không reset. Hàm sync sẽ lo phần còn lại.
+                                'fixed_hz_order': info.get('fixed_hz_order', []) 
+                            }
                             save_json(DB_FILE, st.session_state.notebooks)
                             st.session_state.editing_nb = None
-                            st.success("Đã cập nhật từ vựng!")
                             st.rerun()
 
                 # --- CHIA SET ---
-                with st.expander("🧩 Chia theo Set học"):
-                    total_w = len(words)
+                with st.expander("🧩 Chia nhỏ bài học (Smart Sets)"):
+                    total_w = len(ordered_words)
                     step_opts = get_step_options(total_w)
-                    chunk = st.select_slider("Từ/Set:", options=step_opts, key=f"s_{name}")
+                    chunk = st.select_slider("Số từ mỗi Set:", options=step_opts, key=f"s_{name}", value=min(10, total_w))
+                    
                     num_sets = (total_w + chunk - 1) // chunk
+
                     for r_idx in range(0, num_sets, 3):
                         cols = st.columns(3)
                         for c_idx in range(3):
                             s_idx = r_idx + c_idx
                             if s_idx < num_sets:
-                                start_i, end_i = s_idx * chunk, min((s_idx+1)*chunk, total_w)
-                                if cols[c_idx].button(f"Set {s_idx+1}\n({start_i+1}-{end_i})", key=f"b_{name}_{start_i}", use_container_width=True):
-                                    quiz = get_smart_quiz(name, words, start_i, end_i)
-                                    st.session_state.update({"qs": quiz, "curr_nb": f"{name} S{s_idx+1}", "mode": "study", "idx": 0, "answered": False})
+                                start_i = s_idx * chunk
+                                end_i = min(start_i + chunk, total_w)
+                                
+                                # Cắt trực tiếp từ mảng đã khóa trật tự
+                                subset = ordered_words[start_i:end_i]
+                                
+                                mastered = sum(1 for w in subset if st.session_state.progress["words"].get(w['hz'], 0) >= 3)
+                                rate = mastered / len(subset) if subset else 0
+                                color = "#22c55e" if rate >= 0.8 else ("#3b82f6" if rate >= 0.4 else "#475569")
+                                
+                                btn_k = f"btn_set_{name}_{start_i}"
+                                st.markdown(f"<style>button[key='{btn_k}']{{background:{color}!important; color:white!important; min-height:4rem;}}</style>", unsafe_allow_html=True)
+                                
+                                if cols[c_idx].button(f"Set {s_idx+1}\n({start_i+1}-{end_i})\n✅ {mastered}/{len(subset)}", key=btn_k, use_container_width=True):
+                                    quiz = get_smart_quiz(ordered_words, start_i, end_i)
+                                    st.session_state.update({
+                                        "qs": quiz, 
+                                        "curr_nb": f"{name} (Set {s_idx+1})", 
+                                        "mode": "study", "idx": 0, "answered": False
+                                    })
                                     save_resume_state()
-                                    st.rerun()                
-                        
+                                    st.rerun()
+                                    
 # --- UI ÔN TẬP (MOBI-OPTIMIZED) ---
 elif st.session_state.mode == "study":
     total = len(st.session_state.qs)
@@ -466,28 +586,52 @@ elif st.session_state.mode == "study":
         q = st.session_state.qs[curr_idx]
         st.progress((curr_idx) / total)
         
-        # Câu hỏi to, rõ ràng
-        st.markdown(f'<div class="question-container"><h1 style="margin:0; font-size:1.8rem; text-align:center;">{q["q"]}</h1></div>', unsafe_allow_html=True)
+        # --- LOGIC MÀU SẮC ĐỘNG CHO CÂU HỎI ---
+        q_bg = t['grad']
+        q_border = t['main']
+        q_shadow = t['neon']
+        q_text = t['text']
+
+        if st.session_state.get('answered'):
+            if st.session_state.is_correct:
+                q_bg = "linear-gradient(135deg, #dcfce7 0%, #bbf7d0 100%)" # Xanh lá sáng
+                q_border = "#22c55e"
+                q_shadow = "0 0 15px #bbf7d0"
+                q_text = "#14532d" # Chữ đậm để dễ đọc trên nền sáng
+            else:
+                q_bg = "linear-gradient(135deg, #fee2e2 0%, #fecaca 100%)" # Đỏ/hồng sáng
+                q_border = "#ef4444"
+                q_shadow = "0 0 15px #fecaca"
+                q_text = "#7f1d1d"
+
+        # Hiển thị câu hỏi với style đã ghi đè
+        st.markdown(f'''
+            <div class="question-container" style="background: {q_bg} !important; border-left: 8px solid {q_border} !important; box-shadow: {q_shadow} !important;">
+                <h3 style="margin:0; font-size:1.8rem; text-align:center; font-weight: 600; color: {q_text} !important; transition: 0.3s;">
+                    {q["q"]}
+                </h3>
+            </div>
+        ''', unsafe_allow_html=True)
         
-        # --- 3. INPUT & NÚT KIỂM TRA (Nút nằm bên trái) ---
-        # Tỷ lệ [1, 4] để nút Check nhỏ và nằm bên trái, nếu màn hình quá hẹp sẽ tự xuống dòng
+        # --- 3. INPUT & NÚT KIỂM TRA ---
         st.markdown(f"""
             <style>
-            /* Ép nút Primary có nền màu chủ đạo, chữ trắng, không bị nền trắng */
+            /* Cố định nền xanh dương hoặc xám trung tính cho nút Check để không bao giờ bị đỏ */
             .stButton > button[data-testid="baseButton-primary"] {{
-                background-color: {t['main']} !important;
+                background-color: #3b82f6 !important; /* Xanh dương an toàn */
                 color: white !important;
                 border: none !important;
                 width: 100% !important;
                 height: 3rem !important;
             }}
-            /* Hiệu ứng khi di chuột */
             .stButton > button[data-testid="baseButton-primary"]:hover {{
+                background-color: #2563eb !important;
                 opacity: 0.9;
                 color: white !important;
             }}
             </style>
         """, unsafe_allow_html=True)
+        
         with st.form(key=f"study_form_{curr_idx}", border=False):
             c_btn, c_input = st.columns([1, 4])
             
@@ -501,21 +645,18 @@ elif st.session_state.mode == "study":
 
             with c_btn:
                 if not st.session_state.get('answered'):
-                    # Dùng form_submit_button để click 1 phát ăn ngay
-                    # type="primary" sẽ làm nút có màu nền (không bị nền trắng viền xanh)
                     check_clicked = st.form_submit_button("✅", type="primary")
                 else:
-                    # Sau khi trả lời, nút Tiếp theo thế chỗ
                     if st.form_submit_button("➡️", type="primary"):
                         st.session_state.idx += 1
                         st.session_state.answered = False
                         save_resume_state()
                         st.rerun()
 
-        # --- LOGIC XỬ LÝ (Nằm ngoài Form hoặc check biến check_clicked) ---
+        # --- LOGIC XỬ LÝ ĐÁP ÁN ---
         if not st.session_state.get('answered') and check_clicked:
             if not u_ans:
-                st.warning("Hải ơi, nhập từ đã nhé!")
+                st.warning("Nhập từ đã nhé!")
             else:
                 st.session_state.answered = True
                 is_ok = (q['a'].lower() in u_ans.lower()) or (u_ans.lower() in q['a'].lower() and len(u_ans) > 0)
@@ -526,14 +667,14 @@ elif st.session_state.mode == "study":
                 save_resume_state()
                 st.rerun()
 
-        # --- 4. CONTAINER ĐÁP ÁN (CHIA 2 PHẦN) ---
+        # --- 4. CONTAINER ĐÁP ÁN (BÊN DƯỚI) ---
         if st.session_state.get('answered'):
             if st.session_state.is_correct: 
                 st.success("🎉 Chính xác!")
             else: 
                 st.error(f"Sai rồi! Đáp án: **{q['a']}**")
+                st.session_state.qs.append(st.session_state.qs[curr_idx])
             
-            # Nội dung ví dụ bên phải
             ex_content = f"""
                 <div class="ans-right">
                     <b style="color: {t['main']}">Ví dụ:</b><br>
@@ -543,7 +684,6 @@ elif st.session_state.mode == "study":
                 </div>
             """ if q['f']['ex_hz'] else '<div class="ans-right"><i>(Không có ví dụ)</i></div>'
 
-            # Card hiển thị chi tiết (Không còn nút Tiếp theo ở dưới này nữa)
             st.markdown(f"""
                 <div class="glass-box answer-card">
                     <div class="ans-left">
@@ -554,12 +694,6 @@ elif st.session_state.mode == "study":
                     {ex_content}
                 </div>
             """, unsafe_allow_html=True)
-            
-            if st.button("Tiếp theo ➡️", use_container_width=True):
-                st.session_state.idx += 1
-                st.session_state.answered = False
-                save_resume_state()
-                st.rerun()
 
         auto_focus()
     else:

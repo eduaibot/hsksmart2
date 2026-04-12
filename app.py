@@ -21,7 +21,7 @@ THEMES = {
     "Cyberpunk (G)": {"bg": "#0f172a", "main": "#fde047", "text": "#e2e8f0", "border": "#334155", "grad": "linear-gradient(135deg, #1e293b 0%, #0f172a 100%)", "neon": "0 0 15px #fde047"},
     "Neon Matrix (G)": {"bg": "#020617", "main": "#22c55e", "text": "#f8fafc", "border": "#064e3b", "grad": "linear-gradient(135deg, #065f46 0%, #022c22 100%)", "neon": "0 0 15px #22c55e"},
     "Sunset Glow (G)": {"bg": "#fff7ed", "main": "#f97316", "text": "#7c2d12", "border": "#fed7aa", "grad": "linear-gradient(135deg, #ffedd5 0%, #fdba74 100%)", "neon": "0 0 10px #f97316"},
-    "Deep Forest (G)": {"bg": "#f0fdf4", "main": "#16a34a", "text": "#14532d", "border": "#bbf7d0", "grad": "linear-gradient(135deg, #dcfce7 0%, #86efac 100%)", "neon": "0 0 10px #16a34a"},
+    "Deep Forest (G)": {"bg": "#f0fdf4", "main": "#20be5a", "text": "#14532d", "border": "#bbf7d0", "grad": "linear-gradient(135deg, #dcfce7 0%, #86efac 100%)", "neon": "0 0 10px #16a34a"},
     "Royal Purple (G)": {"bg": "#faf5ff", "main": "#a855f7", "text": "#581c87", "border": "#e9d5ff", "grad": "linear-gradient(135deg, #f3e8ff 0%, #d8b4fe 100%)", "neon": "0 0 10px #a855f7"},
     "Midnight (G)": {"bg": "#f8fafc", "main": "#334155", "text": "#0f172a", "border": "#e2e8f0", "grad": "linear-gradient(135deg, #f1f5f9 0%, #94a3b8 100%)", "neon": "0 0 10px #334155"},
     "Blood Moon (G)": {"bg": "#1a0505", "main": "#dc2626", "text": "#fee2e2", "border": "#7f1d1d", "grad": "linear-gradient(135deg, #450a0a 0%, #220505 100%)", "neon": "0 0 15px #dc2626"},
@@ -166,6 +166,23 @@ st.set_page_config(
     layout="wide"
 )
 
+st.markdown("""
+    <style>
+        /* Ẩn nút 'Manage app' và các hiệu ứng liên quan ở góc dưới */
+        #stDecoration {display:none;}
+        [data-testid="stStatusWidget"] {display:none;}
+        
+        /* Chặn hoàn toàn nút Deploy/Manage app nếu nó xuất hiện ở góc dưới phải hoặc trái */
+        .stAppDeployButton {display:none;}
+        
+        /* Tối ưu không gian nội dung */
+        .block-container {
+            margin-top: 2rem;
+            padding-top: 1rem;
+        }
+    </style>
+""", unsafe_allow_html=True)
+
 st.markdown(f"""
     <style>
     .stApp {{ background-color: {t['bg']}; color: {t['text']}; font-family: 'Inter', sans-serif; transition: 0.3s; }}
@@ -287,7 +304,7 @@ if st.session_state.mode == "manage":
         
         # 1. Khởi tạo lần đầu
         if not saved_hzs and current_words:
-            sorted_words = sorted(current_words, key=lambda x: x.get('py', ''))
+            sorted_words = current_words
             part1 = [w['hz'] for w in sorted_words[:60]]
             part2 = [w['hz'] for w in sorted_words[60:]]
             random.shuffle(part1)
@@ -334,7 +351,7 @@ if st.session_state.mode == "manage":
     migrate_to_hz_order()
     
     # --- UI HEADER ---
-    col1, col2 = st.columns([4, 1])
+    col1, col2 = st.columns([6, 1])
     col1.title(f"🚀 Làm tí HSK [{user}]")
     if col2.button("Đăng xuất"):
         st.session_state.session["remembered"] = None
@@ -344,7 +361,7 @@ if st.session_state.mode == "manage":
 
     # --- CÀI ĐẶT & LỊCH SỬ ---
     with st.expander("🎨 Cài đặt & Lịch sử"):
-        c_th, c_his = st.columns(2)
+        c_th, c_his, c_download = st.columns(3)
         with c_th:
             theme_choice = st.selectbox("Giao diện:", list(THEMES.keys()), index=list(THEMES.keys()).index(st.session_state.theme_name))
             if theme_choice != st.session_state.theme_name:
@@ -355,6 +372,13 @@ if st.session_state.mode == "manage":
         with c_his:
             total_learned = len([k for k, v in st.session_state.progress["words"].items() if v != 0])
             st.metric("Số từ đã tiếp xúc", total_learned)
+        with open("user_data/notebooks.json", "rb") as f:
+            c_download.download_button(
+                label="Tải dữ liệu JSON",
+                data=f,
+                file_name="notebooks.json",
+                mime="application/json"
+            )
 
     # --- ADMIN: TẠO SỔ TAY ---
     if is_admin:
@@ -424,8 +448,6 @@ if st.session_state.mode == "manage":
                             # Sắp xếp theo cột tạm đó
                             df_view = df_view.sort_values(by='sort_key').reset_index(drop=True)
                             df_view.index += 1
-                            
-                            st.caption("📍 Danh sách đã được sắp xếp chuẩn A-Z (không bị đẩy chữ có dấu xuống cuối).")
                             
                             # Hiển thị bảng (loại bỏ cột sort_key khi show)
                             st.dataframe(
@@ -514,7 +536,7 @@ if st.session_state.mode == "manage":
                                     quiz = get_smart_quiz(ordered_words, start_i, end_i)
                                     st.session_state.update({
                                         "qs": quiz, 
-                                        "curr_nb": f"{name} (Set {s_idx+1})", 
+                                        "curr_nb": f"{name} ({start_i} -> {end_i})", 
                                         "mode": "study", "idx": 0, "answered": False
                                     })
                                     save_resume_state()
